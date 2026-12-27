@@ -166,3 +166,7 @@ python -m pip install -r server/requirements.txt
 
 The C++17 test simulates GPIO, flash, SPI and timeouts. The service tests
 use synthetic images. Neither test needs the physical panel or an Immich key.
+
+## License
+
+[MIT](LICENSE)
