@@ -1,0 +1,24 @@
+# Per-installation configuration
+.env
+.env.*
+!.env.example
+secrets*.yaml
+!secrets.example.yaml
+*.pem
+*.key
+
+# Generated firmware embeds the device credentials.
+.esphome/
+.pio/
+*.bin
+*.elf
+*.map
+*.log
+
+# Runtime state and local tools
+data/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store

@@ -1,0 +1,10 @@
+*
+!requirements.txt
+!app/
+app/*
+!app/portrait.py
+!app/palette.py
+!app/gallery_auth.py
+!app/gallery_settings.py
+!app/gallery.js
+!app/gallery.html

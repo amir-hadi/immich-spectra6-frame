@@ -1,0 +1,20 @@
+services:
+  frame:
+    build: ./server
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${FRAME_PORT:-8000}:8000"
+    environment:
+      IMMICH_BASE_URL: ${IMMICH_BASE_URL:?Set the Immich HTTPS origin}
+      IMMICH_ALBUM_ID: ${IMMICH_ALBUM_ID:?Set the Immich album ID}
+      IMMICH_API_KEY: ${IMMICH_API_KEY:?Set the Immich API key}
+      FRAME_TOKEN: ${FRAME_TOKEN:?Set the device token}
+      GALLERY_ORIGIN: ${GALLERY_ORIGIN:-}
+      HA_ORIGIN: ${HA_ORIGIN:-}
+      FRAME_MODE: ${FRAME_MODE:-photo}
+      INTERVAL_MINUTES: ${INTERVAL_MINUTES:-1440}
+      CHECK_MINUTES: ${CHECK_MINUTES:-15}
+    volumes:
+      - frame-settings:/srv/data
+volumes:
+  frame-settings:
