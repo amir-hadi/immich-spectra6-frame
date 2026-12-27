@@ -170,8 +170,8 @@ Read http_read_fully(HttpContainer *r,uint8_t*,size_t n,size_t,int){
 }
 struct Panel {
 CPP
-sed -n '/^  static constexpr auto MASTER/,/^  void setup()/p' portrait.h | sed '$d'
-sed -n '/^  bool ready{}, maintenance{}/,/^  uint32_t sleep_ms()/p' portrait.h | sed '$d'
+sed -n '/^  static constexpr auto MASTER/,/^  void setup()/p' firmware/portrait.h | sed '$d'
+sed -n '/^  bool ready{}, maintenance{}/,/^  uint32_t sleep_ms()/p' firmware/portrait.h | sed '$d'
 cat <<'CPP'
 };
 int main(){

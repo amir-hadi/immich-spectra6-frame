@@ -1,0 +1,311 @@
+substitutions:
+  device_name: "photo-frame"
+  friendly_name: "Photo Frame"
+  timezone: "Europe/Berlin"
+  # Keep a short OTA window after a cold start or upload. Timer and touch wakes skip it.
+  debug_minutes: "3"
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  includes:
+    - portrait.h
+  on_boot:
+    priority: -100
+    then:
+      - lambda: panel.setup();
+      - script.execute:
+          id: check_frame
+          reason: !lambda 'return std::string(panel.touch ? "Touch" : (deep_sleep::woke_from_deep_sleep() ? "Timer" : "Neustart"));'
+          manual: !lambda return panel.touch;
+      - script.wait: check_frame
+      - if:
+          condition:
+            lambda: return !deep_sleep::woke_from_deep_sleep() && ${debug_minutes} > 0;
+          then:
+            - while:
+                condition:
+                  lambda: return millis() < ${debug_minutes} * 60000UL;
+                then:
+                  - wait_until:
+                      condition:
+                        lambda: return panel.check_due() || millis() >= ${debug_minutes} * 60000UL;
+                  - if:
+                      condition:
+                        lambda: return panel.check_due();
+                      then:
+                        - script.execute:
+                            id: check_frame
+                            reason: Timer
+                            manual: false
+                  - script.wait: check_frame
+      - wait_until:
+          condition:
+            and:
+              - not:
+                  script.is_running: probe_panel
+              - not:
+                  script.is_running: check_frame
+      - deep_sleep.enter:
+          id: nap
+          sleep_duration: !lambda return panel.sleep_ms();
+
+button:
+  - platform: template
+    name: Display testen
+    entity_category: diagnostic
+    on_press:
+      - script.execute: probe_panel
+
+  - platform: template
+    name: Neues Foto
+    on_press:
+      - script.execute:
+          id: check_frame
+          reason: Home Assistant
+          manual: true
+
+binary_sensor:
+  - platform: gpio
+    id: touch_pad
+    internal: true
+    pin:
+      number: GPIO32
+      mode: INPUT_PULLDOWN
+    filters:
+      - delayed_on: 30ms
+    on_press:
+      - script.execute:
+          id: check_frame
+          reason: Touch
+          manual: true
+
+script:
+  - id: probe_panel
+    mode: single
+    then:
+      - if:
+          condition:
+            not:
+              script.is_running: check_frame
+          then:
+            - lambda: |-
+                id(probe_status).publish_state("Messung läuft");
+                panel.launch(true);
+            - wait_until:
+                lambda: return !panel.running();
+            - lambda: id(probe_status).publish_state(panel.result());
+          else:
+            - lambda: id(probe_status).publish_state("Bildabruf oder Wartung läuft");
+
+  - id: check_frame
+    mode: single
+    parameters:
+      reason: string
+      manual: bool
+    then:
+      - script.wait: probe_panel
+      - lambda: panel.begin_check();
+      - component.update: divider_voltage
+      - wait_until:
+          condition:
+            and:
+              - wifi.connected:
+              - time.has_time:
+          timeout: 45s
+      - if:
+          condition:
+            and:
+              - wifi.connected:
+              - time.has_time:
+          then:
+            - lambda: |-
+                id(wake_reason).publish_state(reason);
+                id(last_check).publish_state(::time(nullptr));
+                if (id(last_photo)) id(photo_time).publish_state(id(last_photo));
+            - http_request.get:
+                url: ${frame_url}
+                request_headers:
+                  X-Frame-Key: ${frame_token}
+                  X-Last-Photo: !lambda return panel.last_header(id(last_photo), id(last_auto_fetch), manual);
+                  X-Last-CRC32: !lambda return id(last_crc).c_str();
+                  X-Frame-Touch: !lambda 'return manual ? "1" : "0";'
+                  Accept-Encoding: identity
+                collect_headers: [X-Sleep-Minutes, X-Frame-CRC32]
+                on_response:
+                  then:
+                    - lambda: |-
+                        panel.download(response.get());
+                        if (panel.ready && !manual) id(last_auto_fetch) = panel.request_time;
+            - lambda: |-
+                if (panel.failed()) {
+                  id(panel_result) = panel.result();
+                  id(panel_status).publish_state(id(panel_result));
+                }
+            - if:
+                condition:
+                  lambda: return panel.maintenance;
+                then:
+                  - delay: 10min
+            - wait_until:
+                condition:
+                  api.connected:
+                    state_subscription_only: true
+                timeout: 4s
+            - delay: 500ms
+            - if:
+                condition:
+                  lambda: return panel.ready;
+                then:
+                  - wifi.disable:
+                  # Let the network stack disconnect before powering the panel.
+                  - wait_until:
+                      condition:
+                        and:
+                          - not: wifi.enabled
+                          - not: wifi.connected
+                          - not: api.connected
+                          - lambda: return panel.wifi_stopped();
+                      timeout: 2s
+                  - if:
+                      condition:
+                        not: wifi.enabled
+                      then:
+                        - lambda: panel.launch(false);
+                        - wait_until:
+                            lambda: return !panel.running();
+                        - lambda: id(panel_result) = panel.result();
+                      else:
+                        - lambda: |-
+                            panel.ready = false;
+                            id(panel_result) = "Fehler beim Abschalten des WLANs";
+                  - lambda: |-
+                      if (panel.ready) {
+                        id(last_photo) = panel.request_time;
+                        id(last_crc) = std::to_string(panel.image_crc);
+                        id(photo_time).publish_state(id(last_photo));
+                      }
+                      id(panel_status).publish_state(id(panel_result));
+                  - wifi.enable:
+                  - wait_until:
+                      condition:
+                        and:
+                          - wifi.connected:
+                          - api.connected:
+                              state_subscription_only: true
+                      timeout: 15s
+                  - delay: 1s
+esp32:
+  board: esp32dev
+  flash_size: 4MB
+  partitions: portrait.csv
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_LWIP_TCP_WND_DEFAULT: "14400"
+      CONFIG_LWIP_TCP_RECVMBOX_SIZE: "12"
+      CONFIG_LWIP_TCP_SACK_OUT: "y"
+    advanced:
+      include_builtin_idf_components: [esp_driver_pcnt]
+
+logger:
+  level: INFO
+wifi:
+  ssid: ${wifi_ssid}
+  password: ${wifi_password}
+  on_connect:
+    then:
+      - lambda: |-
+          esp_sntp_restart();
+          wifi_ps_type_t ps;
+          wifi_phy_mode_t phy;
+          if (esp_wifi_sta_get_negotiated_phymode(&phy) == ESP_OK)
+            ESP_LOGI("portrait", "WiFi PHY=%d (2=11g 4=HT20 5=HT40)", int(phy));
+          if (esp_wifi_get_ps(&ps) == ESP_OK)
+            ESP_LOGI("portrait", "WiFi power save: %s", ps == WIFI_PS_NONE ? "NONE" :
+                     ps == WIFI_PS_MIN_MODEM ? "LIGHT" : "HIGH");
+  power_save_mode: none
+  reboot_timeout: 0s
+
+time:
+  - platform: sntp
+    timezone: ${timezone}
+
+http_request:
+  verify_ssl: true
+  follow_redirects: false
+  timeout: 12s
+  buffer_size_rx: 4096
+
+ota:
+  - platform: esphome
+    encryption:
+
+api:
+  encryption:
+    key: ${frame_api_key}
+  reboot_timeout: 0s
+
+deep_sleep:
+  id: nap
+
+globals:
+  - id: panel_result
+    type: std::string
+    restore_value: true
+    max_restore_data_length: 128
+    initial_value: '"Noch kein Versuch"'
+  - id: last_photo
+    type: uint32_t
+    restore_value: true
+    storage: flash
+    initial_value: '0'
+  - id: last_auto_fetch
+    type: uint32_t
+    restore_value: true
+    storage: flash
+    initial_value: '0'
+  - id: last_crc
+    type: std::string
+    restore_value: true
+    max_restore_data_length: 10
+    initial_value: '"-"'
+
+text_sensor:
+  - platform: template
+    id: probe_status
+    name: Displaydiagnose
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    id: panel_status
+    name: Displaystatus
+    lambda: return id(panel_result);
+    update_interval: 60s
+  - platform: template
+    id: wake_reason
+    name: Aufwachgrund
+    update_interval: never
+
+sensor:
+  # Optional. Remove both this sensor and the matching component.update
+  # above if your board has no battery divider on GPIO34.
+  - platform: adc
+    id: divider_voltage
+    name: Messspannung GPIO34
+    pin: GPIO34
+    attenuation: 12db
+    samples: 64
+    accuracy_decimals: 3
+    entity_category: diagnostic
+    update_interval: 30s
+  - platform: template
+    id: last_check
+    name: Letzter Check
+    device_class: timestamp
+    update_interval: never
+  - platform: template
+    id: photo_time
+    name: Letzter Bildwechsel
+    device_class: timestamp
+    update_interval: never

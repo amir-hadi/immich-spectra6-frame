@@ -34,7 +34,7 @@ Use the signal names on the HAT and ESP32 GPIO numbers, as wire colors vary.
 | 9 | BUSY | GPIO25 | Input, low while busy |
 | 10 | PWR | GPIO33 | HAT power enable, high to turn on |
 
-The display pins are defined in [portrait.h](portrait.h). SPI2 uses mode 0
+The display pins are defined in [portrait.h](firmware/portrait.h). SPI2 uses mode 0
 at 2 MHz. Keep both chip selects separate. The driver waits for a stable
 BUSY high after reset before starting SPI.
 
@@ -90,7 +90,8 @@ GET to the frame endpoint should return HTTP 401.
 
 ### Deploy from Git with Coolify
 
-Create a Git application using a read-only deploy key for a private repo.
+Create a Git application using the [Coolify GitHub App](https://coolify.io/docs/applications/sources/github/app)
+for selected repositories or a read-only deploy key for one private repo.
 Choose the Dockerfile build pack on `main`, base directory `/server`,
 Dockerfile location `/Dockerfile` and internal port `8000`. Route the domain
 through the proxy and leave host port mappings empty. The Compose file above
@@ -118,8 +119,10 @@ Set these values in `secrets.yaml` on the build machine.
 - `frame_api_key` with an independent key from `openssl rand -base64 32`.
   It protects the ESPHome API and encrypted OTA.
 
-Adjust the name and timezone under `substitutions` in [photo-frame.yaml](photo-frame.yaml).
-Use USB for the initial install or when changing the [partition table](portrait.csv).
+The local [device file](photo-frame.yaml) supplies secrets to the
+[firmware package](firmware/frame.yaml). Override `device_name`, `friendly_name`
+or `timezone` in the device file's `substitutions` if needed.
+Use USB for the initial install or when changing the [partition table](firmware/portrait.csv).
 Back up any existing firmware before flashing. This layout uses two OTA
 slots and a separate image partition.
 
@@ -136,6 +139,35 @@ reach DNS, NTP and the HTTPS endpoint. A cold boot keeps it awake for three
 minutes by default. Add the ESPHome integration in Home Assistant during
 that window using the device IP and `frame_api_key`. Keep compiled binaries
 private because they contain the device configuration.
+
+### Home Assistant ESPHome Device Builder
+
+Keep the device file and `secrets.yaml` local. For a private repository,
+clone it once with read-only access from the Home Assistant terminal.
+Use a separate key for this checkout, stored outside the repository.
+
+```sh
+cd /config/esphome
+git clone --branch main git@github.com:OWNER/REPOSITORY.git .photo-frame
+```
+
+Replace `OWNER/REPOSITORY` with your fork. For a new device, copy the contents
+of [photo-frame.yaml](photo-frame.yaml) into the Device Builder editor.
+For an existing frame, back up your YAML first and keep its device name,
+Wi-Fi, API key, frame token and endpoint. Match the `!secret` references to
+your local keys. Change the package section to
+
+```yaml
+packages:
+  frame: !include .photo-frame/firmware/frame.yaml
+```
+
+Review changes before updating. In the same terminal run
+`git -C /config/esphome/.photo-frame pull --ff-only`, then validate and
+compile the device in ESPHome. The checkout supplies the YAML, driver and
+partition table together. A pull never uploads firmware. To return to a
+known build, check out its commit in `.photo-frame` and recompile. Switch
+back to `main` before the next pull.
 
 ## Operation
 
