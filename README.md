@@ -88,9 +88,25 @@ needs access to `GET /v1/frame`. Keep the gallery on a trusted network.
 Preserve the request and response headers and disable caching. An anonymous
 GET to the frame endpoint should return HTTP 401.
 
-For Coolify, set the variables in the service environment. A containerized
-proxy should use the frame container's internal port 8000 over a shared
-Docker network. Keep the volume mounted at `/srv/data` writable by UID 65534.
+### Deploy from Git with Coolify
+
+Create a Git application using a read-only deploy key for a private repo.
+Choose the Dockerfile build pack on `main`, base directory `/server`,
+Dockerfile location `/Dockerfile` and internal port `8000`. Route the domain
+through the proxy and leave host port mappings empty. The Compose file above
+is for a standalone host.
+
+Set the environment variables above at runtime only. Omit `FRAME_PORT`.
+Mount persistent storage at `/srv/data` writable by UID 65534. When migrating,
+back up and reuse the existing directory with `gallery.json`. Keep the old
+deployment stopped after switching the route. The Dockerfile checks for an
+anonymous HTTP 401 without requesting a photo.
+
+On a private network, **Deploy** pulls the current branch over an outbound
+connection. For [webhook deployments](https://coolify.io/docs/applications/deployments/automatic-deployments),
+the Git provider must be able to reach the webhook. Set Watch Paths to
+`server/**` so firmware-only pushes skip the service build. Manual deploys
+ignore this filter. Deploying the service never flashes the ESP32.
 
 ## 2. Flash the ESP32
 
